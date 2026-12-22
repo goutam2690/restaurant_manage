@@ -9,6 +9,7 @@ coverage/
 .env
 .env.*
 !.env.example
+!frontend/.env.production
 
 # User uploads (kept locally / on Cloudinary)
 backend/uploads/*
