@@ -1,0 +1,672 @@
+// DineFlow database schema (MySQL / MariaDB)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────── Enums ───────────────────────────
+
+enum RoleName {
+  ADMIN
+  MANAGER
+  KITCHEN
+}
+
+enum TableStatus {
+  AVAILABLE
+  OCCUPIED
+  RESERVED
+  NEEDS_CLEANING
+}
+
+enum TableSessionStatus {
+  ACTIVE
+  CLOSED
+  EXPIRED
+}
+
+enum SelectionType {
+  SINGLE
+  MULTIPLE
+}
+
+enum OrderStatus {
+  PAYMENT_PENDING
+  PLACED
+  ACCEPTED
+  PREPARING
+  READY
+  SERVED
+  COMPLETED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  REFUNDED
+  PARTIALLY_REFUNDED
+}
+
+enum PaymentMethod {
+  ONLINE
+  CASH
+}
+
+enum PaymentProvider {
+  RAZORPAY
+  CASH
+  MOCK
+}
+
+enum PaymentRecordStatus {
+  CREATED
+  PENDING
+  SUCCESS
+  FAILED
+  REFUNDED
+  PARTIALLY_REFUNDED
+}
+
+enum TransactionType {
+  ORDER_CREATED
+  VERIFY
+  WEBHOOK
+  CAPTURED
+  FAILED
+  REFUND
+  CASH_COLLECTED
+}
+
+enum OrderItemAddonType {
+  OPTION
+  ADDON
+}
+
+enum KitchenStatus {
+  NEW
+  PREPARING
+  READY
+}
+
+enum ServiceRequestType {
+  CALL_WAITER
+  WATER
+  EXTRA_PLATES
+  CUTLERY
+  BILL
+  ASSISTANCE
+}
+
+enum ServiceRequestStatus {
+  PENDING
+  ACCEPTED
+  IN_PROGRESS
+  COMPLETED
+}
+
+enum DiscountType {
+  PERCENT
+  FLAT
+}
+
+// ─────────────────────────── Users & auth ───────────────────────────
+
+model Role {
+  id          Int      @id @default(autoincrement())
+  name        RoleName @unique
+  description String?
+  users       User[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model User {
+  id                Int       @id @default(autoincrement())
+  name              String
+  email             String    @unique
+  phone             String?
+  passwordHash      String
+  roleId            Int
+  branchId          Int?
+  isActive          Boolean   @default(true)
+  lastLoginAt       DateTime?
+  resetTokenHash    String?   @unique
+  resetTokenExpires DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  role            Role             @relation(fields: [roleId], references: [id])
+  branch          Branch?          @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  refreshTokens   RefreshToken[]
+  auditLogs       AuditLog[]
+  notifications   Notification[]
+  acceptedOrders  Order[]          @relation("OrderAcceptedBy")
+  cancelledOrders Order[]          @relation("OrderCancelledBy")
+  serviceRequests ServiceRequest[]
+
+  @@index([roleId])
+  @@index([branchId])
+}
+
+model RefreshToken {
+  id         Int       @id @default(autoincrement())
+  userId     Int
+  tokenHash  String    @unique
+  family     String
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  replacedBy String?
+  userAgent  String?   @db.VarChar(512)
+  ip         String?
+  createdAt  DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([family])
+}
+
+// ─────────────────────────── Restaurant ───────────────────────────
+
+model Restaurant {
+  id          Int      @id @default(autoincrement())
+  name        String
+  slug        String   @unique
+  description String?  @db.Text
+  logoUrl     String?  @db.VarChar(1024)
+  bannerUrl   String?  @db.VarChar(1024)
+  email       String?
+  phone       String?
+  address     String?  @db.VarChar(512)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  settings   RestaurantSetting?
+  branches   Branch[]
+  categories Category[]
+  menuItems  MenuItem[]
+  orders     Order[]
+  coupons    Coupon[]
+  discounts  Discount[]
+}
+
+model RestaurantSetting {
+  id                     Int      @id @default(autoincrement())
+  restaurantId           Int      @unique
+  currency               String   @default("INR")
+  gstPercent             Decimal  @default(5) @db.Decimal(5, 2)
+  serviceChargePercent   Decimal  @default(0) @db.Decimal(5, 2)
+  dineInEnabled          Boolean  @default(true)
+  takeawayEnabled        Boolean  @default(false)
+  onlinePaymentEnabled   Boolean  @default(true)
+  cashPaymentEnabled     Boolean  @default(true)
+  allowManualTableSelect Boolean  @default(false)
+  sessionDurationMinutes Int      @default(240)
+  welcomeMessage         String?  @db.VarChar(512)
+  offerText              String?  @db.VarChar(512)
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+
+  restaurant Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+}
+
+model Branch {
+  id           Int      @id @default(autoincrement())
+  restaurantId Int
+  name         String
+  code         String   @unique
+  address      String?  @db.VarChar(512)
+  city         String?
+  phone        String?
+  openingTime  String   @default("09:00")
+  closingTime  String   @default("23:00")
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  restaurant      Restaurant        @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  staff           User[]
+  tables          RestaurantTable[]
+  orders          Order[]
+  serviceRequests ServiceRequest[]
+  kitchenTasks    KitchenTask[]
+  notifications   Notification[]
+
+  @@index([restaurantId])
+}
+
+// ─────────────────────────── Tables & QR ───────────────────────────
+
+model RestaurantTable {
+  id          Int         @id @default(autoincrement())
+  branchId    Int
+  tableNumber String
+  label       String?
+  capacity    Int         @default(4)
+  status      TableStatus @default(AVAILABLE)
+  isActive    Boolean     @default(true)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  branch          Branch           @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  tokens          TableToken[]
+  sessions        TableSession[]
+  orders          Order[]
+  serviceRequests ServiceRequest[]
+
+  @@unique([branchId, tableNumber])
+  @@index([branchId, status])
+}
+
+model TableToken {
+  id        Int       @id @default(autoincrement())
+  tableId   Int
+  token     String    @unique @db.VarChar(96)
+  isActive  Boolean   @default(true)
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  table    RestaurantTable @relation(fields: [tableId], references: [id], onDelete: Cascade)
+  sessions TableSession[]
+
+  @@index([tableId, isActive])
+}
+
+model TableSession {
+  id           Int                @id @default(autoincrement())
+  publicId     String             @unique @db.VarChar(64)
+  tableId      Int
+  tableTokenId Int?
+  status       TableSessionStatus @default(ACTIVE)
+  expiresAt    DateTime
+  closedAt     DateTime?
+  userAgent    String?            @db.VarChar(512)
+  ip           String?
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
+
+  table           RestaurantTable  @relation(fields: [tableId], references: [id], onDelete: Cascade)
+  tableToken      TableToken?      @relation(fields: [tableTokenId], references: [id], onDelete: SetNull)
+  orders          Order[]
+  serviceRequests ServiceRequest[]
+
+  @@index([tableId, status])
+}
+
+// ─────────────────────────── Menu ───────────────────────────
+
+model Category {
+  id           Int      @id @default(autoincrement())
+  restaurantId Int
+  name         String
+  description  String?  @db.VarChar(512)
+  imageUrl     String?  @db.VarChar(1024)
+  displayOrder Int      @default(0)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  restaurant Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  menuItems  MenuItem[]
+  discounts  Discount[]
+
+  @@unique([restaurantId, name])
+  @@index([restaurantId, displayOrder])
+}
+
+model MenuItem {
+  id               Int      @id @default(autoincrement())
+  restaurantId     Int
+  categoryId       Int
+  name             String
+  imageUrl         String?  @db.VarChar(1024)
+  shortDescription String?  @db.VarChar(255)
+  description      String?  @db.Text
+  price            Decimal  @db.Decimal(10, 2)
+  discountedPrice  Decimal? @db.Decimal(10, 2)
+  isVeg            Boolean  @default(true)
+  prepTimeMinutes  Int      @default(15)
+  isBestseller     Boolean  @default(false)
+  isRecommended    Boolean  @default(false)
+  isAvailable      Boolean  @default(true)
+  stockQuantity    Int?
+  displayOrder     Int      @default(0)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  restaurant          Restaurant           @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  category            Category             @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  addons              MenuAddon[]
+  customizationGroups CustomizationGroup[]
+  orderItems          OrderItem[]
+  discounts           Discount[]
+
+  @@index([restaurantId, categoryId])
+  @@index([restaurantId, isAvailable])
+}
+
+model MenuAddon {
+  id          Int      @id @default(autoincrement())
+  menuItemId  Int
+  name        String
+  price       Decimal  @db.Decimal(10, 2)
+  isAvailable Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  menuItem MenuItem @relation(fields: [menuItemId], references: [id], onDelete: Cascade)
+
+  @@index([menuItemId])
+}
+
+model CustomizationGroup {
+  id            Int           @id @default(autoincrement())
+  menuItemId    Int
+  name          String
+  selectionType SelectionType @default(SINGLE)
+  isRequired    Boolean       @default(false)
+  maxSelect     Int?
+  displayOrder  Int           @default(0)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  menuItem MenuItem              @relation(fields: [menuItemId], references: [id], onDelete: Cascade)
+  options  CustomizationOption[]
+
+  @@index([menuItemId])
+}
+
+model CustomizationOption {
+  id          Int      @id @default(autoincrement())
+  groupId     Int
+  name        String
+  priceDelta  Decimal  @default(0) @db.Decimal(10, 2)
+  isDefault   Boolean  @default(false)
+  isAvailable Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  group CustomizationGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@index([groupId])
+}
+
+// ─────────────────────────── Orders ───────────────────────────
+
+model Order {
+  id                   Int           @id @default(autoincrement())
+  orderNumber          String        @unique
+  publicId             String        @unique @db.VarChar(64)
+  idempotencyKey       String        @unique @db.VarChar(100)
+  restaurantId         Int
+  branchId             Int
+  tableId              Int
+  tableSessionId       Int
+  couponId             Int?
+  customerName         String?
+  customerPhone        String?
+  notes                String?       @db.VarChar(1000)
+  status               OrderStatus   @default(PAYMENT_PENDING)
+  paymentStatus        PaymentStatus @default(PENDING)
+  paymentMethod        PaymentMethod @default(ONLINE)
+  subtotal             Decimal       @db.Decimal(10, 2)
+  discountAmount       Decimal       @default(0) @db.Decimal(10, 2)
+  gstPercent           Decimal       @db.Decimal(5, 2)
+  gstAmount            Decimal       @db.Decimal(10, 2)
+  serviceChargePercent Decimal       @db.Decimal(5, 2)
+  serviceChargeAmount  Decimal       @db.Decimal(10, 2)
+  totalAmount          Decimal       @db.Decimal(10, 2)
+  estimatedPrepMinutes Int           @default(15)
+  isRejected           Boolean       @default(false)
+  cancelReason         String?       @db.VarChar(500)
+  acceptedById         Int?
+  cancelledById        Int?
+  placedAt             DateTime?
+  acceptedAt           DateTime?
+  preparingAt          DateTime?
+  readyAt              DateTime?
+  servedAt             DateTime?
+  completedAt          DateTime?
+  cancelledAt          DateTime?
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+
+  restaurant   Restaurant      @relation(fields: [restaurantId], references: [id])
+  branch       Branch          @relation(fields: [branchId], references: [id])
+  table        RestaurantTable @relation(fields: [tableId], references: [id])
+  tableSession TableSession    @relation(fields: [tableSessionId], references: [id])
+  coupon       Coupon?         @relation(fields: [couponId], references: [id], onDelete: SetNull)
+  acceptedBy   User?           @relation("OrderAcceptedBy", fields: [acceptedById], references: [id], onDelete: SetNull)
+  cancelledBy  User?           @relation("OrderCancelledBy", fields: [cancelledById], references: [id], onDelete: SetNull)
+  items        OrderItem[]
+  payment      Payment?
+  kitchenTasks KitchenTask[]
+
+  @@index([branchId, status])
+  @@index([branchId, createdAt])
+  @@index([tableId, createdAt])
+  @@index([tableSessionId])
+  @@index([paymentStatus])
+  @@index([createdAt])
+}
+
+model OrderItem {
+  id                  Int      @id @default(autoincrement())
+  orderId             Int
+  menuItemId          Int?
+  itemName            String
+  categoryName        String?
+  isVeg               Boolean  @default(true)
+  unitBasePrice       Decimal  @db.Decimal(10, 2)
+  unitPrice           Decimal  @db.Decimal(10, 2)
+  quantity            Int
+  lineTotal           Decimal  @db.Decimal(10, 2)
+  prepTimeMinutes     Int      @default(15)
+  specialInstructions String?  @db.VarChar(500)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  order       Order            @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  menuItem    MenuItem?        @relation(fields: [menuItemId], references: [id], onDelete: SetNull)
+  addons      OrderItemAddon[]
+  kitchenTask KitchenTask?
+
+  @@index([orderId])
+  @@index([menuItemId])
+}
+
+model OrderItemAddon {
+  id          Int                @id @default(autoincrement())
+  orderItemId Int
+  type        OrderItemAddonType
+  groupName   String?
+  name        String
+  price       Decimal            @db.Decimal(10, 2)
+  createdAt   DateTime           @default(now())
+
+  orderItem OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+
+  @@index([orderItemId])
+}
+
+model KitchenTask {
+  id          Int           @id @default(autoincrement())
+  orderId     Int
+  orderItemId Int           @unique
+  branchId    Int
+  status      KitchenStatus @default(NEW)
+  startedAt   DateTime?
+  readyAt     DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  order     Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  orderItem OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  branch    Branch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@index([branchId, status])
+  @@index([orderId])
+}
+
+// ─────────────────────────── Payments ───────────────────────────
+
+model Payment {
+  id                Int                 @id @default(autoincrement())
+  orderId           Int                 @unique
+  provider          PaymentProvider     @default(RAZORPAY)
+  status            PaymentRecordStatus @default(CREATED)
+  amount            Decimal             @db.Decimal(10, 2)
+  currency          String              @default("INR")
+  method            String?
+  razorpayOrderId   String?             @unique
+  razorpayPaymentId String?             @unique
+  refundedAmount    Decimal             @default(0) @db.Decimal(10, 2)
+  failureReason     String?             @db.VarChar(500)
+  paidAt            DateTime?
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+
+  order        Order                @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  transactions PaymentTransaction[]
+
+  @@index([status])
+  @@index([createdAt])
+}
+
+model PaymentTransaction {
+  id              Int             @id @default(autoincrement())
+  paymentId       Int
+  type            TransactionType
+  status          String
+  amount          Decimal?        @db.Decimal(10, 2)
+  providerRef     String?
+  providerEventId String?         @unique
+  rawPayload      Json?
+  createdById     Int?
+  createdAt       DateTime        @default(now())
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+
+  @@index([paymentId])
+  @@index([providerRef])
+}
+
+// ─────────────────────────── Service, notifications ───────────────────────────
+
+model ServiceRequest {
+  id             Int                  @id @default(autoincrement())
+  branchId       Int
+  tableId        Int
+  tableSessionId Int
+  type           ServiceRequestType
+  note           String?              @db.VarChar(500)
+  status         ServiceRequestStatus @default(PENDING)
+  handledById    Int?
+  acceptedAt     DateTime?
+  completedAt    DateTime?
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+
+  branch       Branch          @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  table        RestaurantTable @relation(fields: [tableId], references: [id], onDelete: Cascade)
+  tableSession TableSession    @relation(fields: [tableSessionId], references: [id], onDelete: Cascade)
+  handledBy    User?           @relation(fields: [handledById], references: [id], onDelete: SetNull)
+
+  @@index([branchId, status])
+  @@index([tableSessionId])
+}
+
+model Notification {
+  id        Int      @id @default(autoincrement())
+  branchId  Int?
+  userId    Int?
+  type      String
+  title     String
+  message   String   @db.VarChar(1000)
+  data      Json?
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  branch Branch? @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  user   User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([branchId, isRead])
+  @@index([userId, isRead])
+  @@index([createdAt])
+}
+
+// ─────────────────────────── Promotions ───────────────────────────
+
+model Coupon {
+  id             Int          @id @default(autoincrement())
+  restaurantId   Int
+  code           String
+  description    String?
+  discountType   DiscountType
+  value          Decimal      @db.Decimal(10, 2)
+  minOrderAmount Decimal      @default(0) @db.Decimal(10, 2)
+  maxDiscount    Decimal?     @db.Decimal(10, 2)
+  usageLimit     Int?
+  usedCount      Int          @default(0)
+  validFrom      DateTime?
+  validTo        DateTime?
+  isActive       Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  restaurant Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  orders     Order[]
+
+  @@unique([restaurantId, code])
+}
+
+// Automatic discount; applies to the whole order, a category or a single item.
+model Discount {
+  id             Int          @id @default(autoincrement())
+  restaurantId   Int
+  name           String
+  discountType   DiscountType
+  value          Decimal      @db.Decimal(10, 2)
+  categoryId     Int?
+  menuItemId     Int?
+  minOrderAmount Decimal      @default(0) @db.Decimal(10, 2)
+  startsAt       DateTime?
+  endsAt         DateTime?
+  isActive       Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  restaurant Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  category   Category?  @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  menuItem   MenuItem?  @relation(fields: [menuItemId], references: [id], onDelete: Cascade)
+
+  @@index([restaurantId, isActive])
+}
+
+// ─────────────────────────── Audit ───────────────────────────
+
+model AuditLog {
+  id        Int      @id @default(autoincrement())
+  userId    Int?
+  action    String
+  entity    String
+  entityId  String?
+  meta      Json?
+  ip        String?
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([entity, entityId])
+  @@index([userId])
+  @@index([createdAt])
+}

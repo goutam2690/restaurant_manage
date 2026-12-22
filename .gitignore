@@ -1,0 +1,22 @@
+# Dependencies & build output
+node_modules/
+.next/
+out/
+build/
+coverage/
+
+# Secrets – never commit real env files (the *.example templates are committed)
+.env
+.env.*
+!.env.example
+
+# User uploads (kept locally / on Cloudinary)
+backend/uploads/*
+!backend/uploads/.gitkeep
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.log
+.vscode/
+.idea/
