@@ -14,6 +14,7 @@ const start = async () => {
   server.listen(env.port, () => {
     console.log(`DineFlow API listening on http://localhost:${env.port}`);
     console.log(`  Razorpay: ${env.razorpay.enabled ? 'enabled' : env.paymentMockMode ? 'not configured (MOCK payments enabled for development)' : 'not configured'}`);
+    console.log(`  CORS:     ${env.corsOrigins.join(", ")}`);
     console.log(`  Images:   ${env.cloudinary.enabled ? 'Cloudinary' : 'local ./uploads'}`);
   });
 

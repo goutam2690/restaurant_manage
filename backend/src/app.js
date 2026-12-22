@@ -1,5 +1,6 @@
 import express from 'express';
 import cors from 'cors';
+import { ApiError } from './utils/ApiError.js';
 import helmet from 'helmet';
 import morgan from 'morgan';
 import cookieParser from 'cookie-parser';
@@ -17,7 +18,7 @@ export const createApp = () => {
 
   app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
   app.use(cors({
-    origin: (origin, cb) => (!origin || env.corsOrigins.includes(origin) ? cb(null, true) : cb(new Error('Not allowed by CORS'))),
+    origin: (origin, cb) => (!origin || env.corsOrigins.includes(origin) ? cb(null, true) : cb(ApiError.forbidden(`Origin ${origin} is not allowed. Add it to CORS_ORIGINS.`))),
     credentials: true,
     exposedHeaders: ['Content-Disposition'],
   }));
